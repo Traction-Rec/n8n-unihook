@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Org-wide GitHub triggers: a GitHub Trigger with an owner set and repository `*` (or empty) receives events from every repository of that owner, plus repo-less org events (`organization`, `membership`, `team`, `meta`, …) matched via `organization.login`
+- GitHub API mock endpoints for organization hooks: `GET`/`POST /orgs/{org}/hooks` and `DELETE /orgs/{org}/hooks/{hook_id}`, capturing the HMAC secret like the repository variants
+
 ## [0.5.2] - 2026-06-12
 
 ### Added

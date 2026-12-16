@@ -351,8 +351,33 @@ When a GitHub webhook event arrives at `/github/events`:
 3. Match against all discovered GitHub triggers where:
    - Event type matches (exact match or wildcard `*`), AND
    - Owner matches (case-insensitive), AND
-   - Repository matches (case-insensitive)
+   - Repository matches (case-insensitive), **or** the trigger is org-wide (see below)
 4. For each matching trigger, re-sign the payload with that workflow's webhook secret and forward
+
+#### Org-wide GitHub Triggers
+
+A trigger can receive events from **every repository in an organization**, plus
+org-level events that carry no repository (`organization`, `membership`,
+`team`, `meta`, …). This is useful for audit/security workflows that need to
+watch the whole org without one trigger per repository.
+
+A trigger is org-wide when its **owner is set** and its **repository is `*`**
+(or empty, e.g. an organization-level trigger):
+
+| Trigger owner | Trigger repository | Receives |
+|---------------|--------------------|----------|
+| `acme` | `app` | Events from `acme/app` only (unchanged) |
+| `acme` | `*` | Events from any `acme/*` repository, and repo-less events whose `organization.login` is `acme` |
+| _(empty)_ | _(empty)_ | Repo-less events only (unchanged legacy catch-all) |
+
+To use it, set **Repository Name** on the GitHub Trigger node to `*` (By Name).
+n8n's activation call then hits Unihook's mock `/repos/{owner}/*/hooks` endpoint.
+Unihook also mocks `/orgs/{org}/hooks`, so an organization-level registration
+activates the same way. Pair org-wide triggers with a narrow **Events**
+selection. With `*` events, every CI event across the org would start an execution.
+
+The GitHub webhook pointing at Unihook must be an **organization** webhook for
+org-level events (and repos without their own webhook) to arrive at all.
 
 #### Supported GitHub Event Types
 
@@ -575,7 +600,8 @@ The integration test environment uses Unihook's built-in provider API mock endpo
 ### GitHub events not matching
 
 - Verify the `X-GitHub-Event` header is present (GitHub always sends this)
-- Check that the workflow's GitHub Trigger node is configured for the correct **owner** and **repository** — these must match the repository sending events (case-insensitive)
+- Check that the workflow's GitHub Trigger node is configured for the correct **owner** and **repository** — these must match the repository sending events (case-insensitive), or the repository must be `*` for an org-wide trigger
+- For org-level events without a repository (e.g. `organization`, `membership`), the trigger must be org-wide and its owner must match the payload's `organization.login`
 - Check that the event type matches (e.g. the trigger listens for `push` but GitHub is sending `issues`)
 - Use wildcard (`*`) events during debugging to match all event types for a given repo
 

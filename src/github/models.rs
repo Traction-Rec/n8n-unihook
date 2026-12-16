@@ -13,6 +13,10 @@ pub struct GitHubWebhookPayload {
     /// Repository information (present on most events, absent on some org-level events)
     pub repository: Option<GitHubRepository>,
 
+    /// Organization information (present on events delivered by organization
+    /// webhooks, including org-level events that have no `repository`)
+    pub organization: Option<GitHubOrganization>,
+
     /// Present on ping events sent when a webhook is first created
     pub hook_id: Option<u64>,
 
@@ -37,6 +41,14 @@ pub struct GitHubRepository {
 
     /// Repository owner
     pub owner: GitHubOwner,
+}
+
+/// Organization from a GitHub webhook payload
+#[derive(Debug, Clone, Deserialize)]
+#[allow(dead_code)]
+pub struct GitHubOrganization {
+    /// Organization login (e.g., "n8n-io")
+    pub login: String,
 }
 
 /// Repository owner from a GitHub webhook payload

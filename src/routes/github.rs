@@ -87,10 +87,13 @@ pub async fn handle_github_event(
         None => (None, None),
     };
 
+    let organization = payload.organization.as_ref().map(|o| o.login.as_str());
+
     info!(
         event_type = %event_type,
         owner = ?owner,
         repository = ?repository,
+        organization = ?organization,
         "Received GitHub event"
     );
 
@@ -106,12 +109,14 @@ pub async fn handle_github_event(
     let event_type_owned = event_type.clone();
     let owner_owned = owner.map(|s| s.to_string());
     let repo_owned = repository.map(|s| s.to_string());
+    let org_owned = organization.map(|s| s.to_string());
     tokio::spawn(async move {
         github_router
             .route_event(
                 &event_type_owned,
                 owner_owned.as_deref(),
                 repo_owned.as_deref(),
+                org_owned.as_deref(),
                 body,
                 forwarded_headers,
             )

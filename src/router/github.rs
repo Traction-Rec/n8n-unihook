@@ -126,6 +126,7 @@ impl GitHubRouter {
         event_type: &str,
         owner: Option<&str>,
         repository: Option<&str>,
+        organization: Option<&str>,
         raw_body: String,
         headers: HeaderMap,
     ) {
@@ -137,7 +138,10 @@ impl GitHubRouter {
         );
 
         // Get matching triggers from the database
-        let all_rows = match self.db.query_github_triggers(owner, repository) {
+        let all_rows = match self
+            .db
+            .query_github_triggers(owner, repository, organization)
+        {
             Ok(rows) => rows,
             Err(e) => {
                 error!(error = %e, "Failed to query GitHub triggers from database");
@@ -199,7 +203,10 @@ impl GitHubRouter {
         }
 
         // Re-query the database for matching triggers (now with fresh data)
-        let fresh_rows = match self.db.query_github_triggers(owner, repository) {
+        let fresh_rows = match self
+            .db
+            .query_github_triggers(owner, repository, organization)
+        {
             Ok(rows) => rows,
             Err(e) => {
                 error!(error = %e, "Failed to re-query GitHub triggers after refresh");
@@ -471,6 +478,7 @@ mod tests {
                 "push",
                 Some("test-owner"),
                 Some("test-repo"),
+                Some("test-owner"),
                 r#"{"ref":"refs/heads/main"}"#.to_string(),
                 HeaderMap::new(),
             )
@@ -512,6 +520,7 @@ mod tests {
                 "push",
                 Some("test-owner"),
                 Some("test-repo"),
+                Some("test-owner"),
                 r#"{"ref":"refs/heads/main"}"#.to_string(),
                 HeaderMap::new(),
             )
@@ -554,6 +563,7 @@ mod tests {
                 "push",
                 Some("test-owner"),
                 Some("test-repo"),
+                Some("test-owner"),
                 r#"{"ref":"refs/heads/main"}"#.to_string(),
                 HeaderMap::new(),
             )

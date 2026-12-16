@@ -294,10 +294,20 @@ impl Database {
     /// When `owner` and `repository` are both `Some`, the query filters by
     /// case-insensitive match. When either is `None`, only triggers with empty
     /// owner/repository are returned (for rare org-level events).
+    /// Find GitHub triggers that should receive an event.
+    ///
+    /// - Repository events (`owner` + `repository` set) match triggers for that
+    ///   exact repository, plus **org-wide** triggers for the owner (repository
+    ///   `*` or empty).
+    /// - Events without a repository (e.g. `organization`, `membership`, `meta`)
+    ///   match legacy catch-all triggers (empty owner and repository) and, when
+    ///   the payload carries an `organization.login`, org-wide triggers for
+    ///   that organization.
     pub fn query_github_triggers(
         &self,
         owner: Option<&str>,
         repository: Option<&str>,
+        organization: Option<&str>,
     ) -> Result<Vec<GitHubTriggerRow>, rusqlite::Error> {
         let conn = self.conn.lock();
 
@@ -310,11 +320,23 @@ impl Database {
         match (owner, repository) {
             (Some(o), Some(r)) => {
                 let sql = format!(
-                    "{base_sql} WHERE LOWER(gt.owner) = LOWER(?1) AND LOWER(gt.repository) = LOWER(?2)"
+                    "{base_sql} WHERE LOWER(gt.owner) = LOWER(?1) \
+                     AND (LOWER(gt.repository) = LOWER(?2) OR gt.repository IN ('*', ''))"
                 );
                 let mut stmt = conn.prepare(&sql)?;
                 let rows = stmt
                     .query_map(rusqlite::params![o, r], Self::map_github_row)?
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(rows)
+            }
+            _ if organization.is_some() => {
+                let sql = format!(
+                    "{base_sql} WHERE (gt.owner = '' AND gt.repository = '') \
+                     OR (gt.owner != '' AND LOWER(gt.owner) = LOWER(?1) AND gt.repository IN ('*', ''))"
+                );
+                let mut stmt = conn.prepare(&sql)?;
+                let rows = stmt
+                    .query_map(rusqlite::params![organization], Self::map_github_row)?
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(rows)
             }
@@ -765,7 +787,7 @@ mod tests {
         db.sync_github_triggers(&triggers).unwrap();
 
         let rows = db
-            .query_github_triggers(Some("test-owner"), Some("test-repo"))
+            .query_github_triggers(Some("test-owner"), Some("test-repo"), None)
             .unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].webhook_id, "wh1");
@@ -793,7 +815,7 @@ mod tests {
         db.sync_github_triggers(&triggers).unwrap();
 
         let rows = db
-            .query_github_triggers(Some("test-owner"), Some("test-repo"))
+            .query_github_triggers(Some("test-owner"), Some("test-repo"), None)
             .unwrap();
         assert_eq!(rows[0].secret.as_deref(), Some("the-secret"));
     }
@@ -815,7 +837,7 @@ mod tests {
         db.sync_github_triggers(&triggers).unwrap();
 
         let rows = db
-            .query_github_triggers(Some("test-owner"), Some("test-repo"))
+            .query_github_triggers(Some("test-owner"), Some("test-repo"), None)
             .unwrap();
         assert_eq!(rows.len(), 1);
     }
@@ -850,8 +872,80 @@ mod tests {
         db.sync_github_triggers(&triggers2).unwrap();
         assert_eq!(db.count_github_triggers().unwrap(), 1);
 
-        let rows = db.query_github_triggers(Some("o"), Some("r")).unwrap();
+        let rows = db
+            .query_github_triggers(Some("o"), Some("r"), None)
+            .unwrap();
         assert_eq!(rows[0].webhook_id, "wh-new");
+    }
+
+    fn gh_trigger(id: &str, owner: &str, repo: &str) -> GitHubTriggerConfig {
+        GitHubTriggerConfig {
+            webhook_id: id.to_string(),
+            workflow_id: format!("wf-{id}"),
+            workflow_name: id.to_string(),
+            workflow_active: true,
+            events: vec!["*".to_string()],
+            owner: owner.to_string(),
+            repository: repo.to_string(),
+            webhook_secret: None,
+        }
+    }
+
+    fn ids(rows: &[GitHubTriggerRow]) -> Vec<String> {
+        let mut v: Vec<String> = rows.iter().map(|r| r.webhook_id.clone()).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn test_org_wide_trigger_matches_any_repo_of_owner() {
+        let db = open_memory_db();
+        db.sync_github_triggers(&[
+            gh_trigger("exact", "Acme", "app"),
+            gh_trigger("star", "acme", "*"),
+            gh_trigger("blank-repo", "acme", ""),
+            gh_trigger("other-org", "other", "*"),
+            gh_trigger("legacy", "", ""),
+        ])
+        .unwrap();
+
+        let rows = db
+            .query_github_triggers(Some("ACME"), Some("app"), Some("acme"))
+            .unwrap();
+        assert_eq!(ids(&rows), vec!["blank-repo", "exact", "star"]);
+
+        let rows = db
+            .query_github_triggers(Some("acme"), Some("lib"), Some("acme"))
+            .unwrap();
+        assert_eq!(ids(&rows), vec!["blank-repo", "star"]);
+    }
+
+    #[test]
+    fn test_org_event_without_repo_matches_org_wide_and_legacy() {
+        let db = open_memory_db();
+        db.sync_github_triggers(&[
+            gh_trigger("exact", "acme", "app"),
+            gh_trigger("star", "Acme", "*"),
+            gh_trigger("other-org", "other", "*"),
+            gh_trigger("legacy", "", ""),
+        ])
+        .unwrap();
+
+        let rows = db.query_github_triggers(None, None, Some("acme")).unwrap();
+        assert_eq!(ids(&rows), vec!["legacy", "star"]);
+    }
+
+    #[test]
+    fn test_event_without_repo_or_org_matches_only_legacy() {
+        let db = open_memory_db();
+        db.sync_github_triggers(&[
+            gh_trigger("star", "acme", "*"),
+            gh_trigger("legacy", "", ""),
+        ])
+        .unwrap();
+
+        let rows = db.query_github_triggers(None, None, None).unwrap();
+        assert_eq!(ids(&rows), vec!["legacy"]);
     }
 
     // ── jira_triggers tests ─────────────────────────────────────────────
