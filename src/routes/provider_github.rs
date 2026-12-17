@@ -68,6 +68,44 @@ pub async fn create_hook(
     Path((owner, repo)): Path<(String, String)>,
     Json(body): Json<serde_json::Value>,
 ) -> impl IntoResponse {
+    register_hook(state, &owner, Some(&repo), body).await
+}
+
+/// `GET /orgs/:org/hooks` — organization-level equivalent of [`list_hooks`].
+pub async fn list_org_hooks(Path(_org): Path<String>) -> impl IntoResponse {
+    debug!("GitHub mock: GET /orgs/{_org}/hooks -> []");
+    Json(serde_json::json!([]))
+}
+
+/// `POST /orgs/:org/hooks` — organization-level equivalent of [`create_hook`].
+///
+/// Captures the webhook ID and HMAC secret exactly like the repository
+/// variant, so org-level GitHub triggers can be activated in n8n without
+/// creating a real webhook in GitHub.
+pub async fn create_org_hook(
+    State(state): State<Arc<AppState>>,
+    Path(org): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> impl IntoResponse {
+    register_hook(state, &org, None, body).await
+}
+
+/// `DELETE /orgs/:org/hooks/:hook_id` — organization-level equivalent of [`delete_hook`].
+pub async fn delete_org_hook(
+    State(state): State<Arc<AppState>>,
+    Path((_org, hook_id)): Path<(String, i64)>,
+) -> impl IntoResponse {
+    remove_hook(state, hook_id)
+}
+
+/// Shared registration logic for repository and organization hooks.
+async fn register_hook(
+    state: Arc<AppState>,
+    owner: &str,
+    repo: Option<&str>,
+    body: serde_json::Value,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let repo = repo.unwrap_or("*");
     let config = body.get("config").cloned().unwrap_or(serde_json::json!({}));
     let url = config.get("url").and_then(|v| v.as_str()).unwrap_or("");
     let secret = config.get("secret").and_then(|v| v.as_str()).unwrap_or("");
@@ -141,6 +179,11 @@ pub async fn delete_hook(
     State(state): State<Arc<AppState>>,
     Path((_owner, _repo, hook_id)): Path<(String, String, i64)>,
 ) -> impl IntoResponse {
+    remove_hook(state, hook_id)
+}
+
+/// Shared deregistration logic for repository and organization hooks.
+fn remove_hook(state: Arc<AppState>, hook_id: i64) -> StatusCode {
     match state.db.delete_webhook_secret_by_id(hook_id) {
         Ok(true) => {
             info!(hook_id = hook_id, "GitHub mock: deleted webhook secret");
@@ -416,6 +459,51 @@ mod tests {
     async fn test_get_user_returns_200() {
         let response = get_user().await.into_response();
 
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    // ── organization hook handler tests ─────────────────────────────────
+
+    #[tokio::test]
+    async fn test_create_org_hook_stores_secret_in_db() {
+        let (state, db) = test_state();
+
+        let body = serde_json::json!({
+            "config": {
+                "url": "http://n8n:5678/webhook/org-wh-id/webhook",
+                "secret": "org-secret"
+            },
+            "events": ["organization", "member"],
+            "active": true
+        });
+
+        let response = create_org_hook(State(state), Path("acme".into()), Json(body))
+            .await
+            .into_response();
+
+        assert_eq!(response.status(), StatusCode::CREATED);
+        assert_eq!(
+            db.get_webhook_secret("org-wh-id").unwrap(),
+            Some("org-secret".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn test_delete_org_hook_removes_secret_from_db() {
+        let (state, db) = test_state();
+        let hook_id = db.upsert_webhook_secret("org-del", "github", "s").unwrap();
+
+        let response = delete_org_hook(State(state), Path(("acme".into(), hook_id)))
+            .await
+            .into_response();
+
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert!(db.get_webhook_secret("org-del").unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn test_list_org_hooks_returns_200() {
+        let response = list_org_hooks(Path("acme".into())).await.into_response();
         assert_eq!(response.status(), StatusCode::OK);
     }
 }

@@ -70,7 +70,7 @@ pub async fn create_webhook(
             "url": url,
             "events": events,
             "enabled": true,
-            "self": format!("http://localhost/rest/webhooks/1.0/webhook/1")
+            "self": "http://localhost/rest/webhooks/1.0/webhook/1"
         })),
     )
 }

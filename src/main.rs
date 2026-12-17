@@ -154,6 +154,14 @@ async fn main() {
             "/repos/{owner}/{repo}/hooks/{hook_id}",
             axum::routing::delete(provider_github::delete_hook),
         )
+        .route(
+            "/orgs/{org}/hooks",
+            get(provider_github::list_org_hooks).post(provider_github::create_org_hook),
+        )
+        .route(
+            "/orgs/{org}/hooks/{hook_id}",
+            axum::routing::delete(provider_github::delete_org_hook),
+        )
         .route("/user", get(provider_github::get_user))
         // Jira API mock
         .route(

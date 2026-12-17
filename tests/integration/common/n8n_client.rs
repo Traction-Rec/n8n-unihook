@@ -360,30 +360,43 @@ impl N8nTestClient {
     }
 
     /// Delete a workflow
+    ///
+    /// Newer n8n versions unpublish asynchronously after deactivation and
+    /// reject deletes with 409 until that finishes, so 409s are retried.
     pub async fn delete_workflow(&self, workflow_id: &str) -> Result<(), N8nTestError> {
+        const MAX_ATTEMPTS: u32 = 20;
         let url = format!("{}/api/v1/workflows/{}", self.base_url, workflow_id);
 
-        let mut request = self.client.delete(&url);
+        let mut attempt = 1;
+        loop {
+            let mut request = self.client.delete(&url);
 
-        if let Some(ref api_key) = self.api_key {
-            request = request.header("X-N8N-API-KEY", api_key);
-        }
+            if let Some(ref api_key) = self.api_key {
+                request = request.header("X-N8N-API-KEY", api_key);
+            }
 
-        let response = request
-            .send()
-            .await
-            .map_err(|e| N8nTestError::RequestFailed(e.to_string()))?;
+            let response = request
+                .send()
+                .await
+                .map_err(|e| N8nTestError::RequestFailed(e.to_string()))?;
 
-        if !response.status().is_success() {
             let status = response.status();
+            if status.is_success() {
+                return Ok(());
+            }
+
+            if status == reqwest::StatusCode::CONFLICT && attempt < MAX_ATTEMPTS {
+                attempt += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                continue;
+            }
+
             let body = response.text().await.unwrap_or_default();
             return Err(N8nTestError::ApiError {
                 status: status.as_u16(),
                 body,
             });
         }
-
-        Ok(())
     }
 
     /// Get all workflows
